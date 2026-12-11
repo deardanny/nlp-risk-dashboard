@@ -38,6 +38,20 @@ This repository contains five pipeline components with Korean and English-readab
 
 Start with brand classification before reading the weekly brand summary. Trend extraction and the two review-analysis notebooks describe the other processing branches. Review each notebook’s imports, environment variables, and placeholder table names before running it with your own authorized data.
 
+## Offline checks
+
+Run the existing tests from the repository root with Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install pandas==2.2.3
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+The tests use fictional posts and reviews to check brand-context ordering, brand expansion, empty inputs, and internal-review batch row preservation in the Korean and English notebook variants. They execute selected notebook functions or cells with mock database cursors and keyword-extraction responses. No source datasets, API keys, Snowflake connection, OpenAI call, or Google Translate call are required.
+
+These focused checks cover the brand-classification and internal-review branches. Running the full notebooks still requires their dependencies, authorized data, and the environment variables below.
+
 ## Tech Stack
 - Python, OpenAI GPT-4 API
 - Snowflake, Azure Databricks
@@ -65,7 +79,7 @@ weekly-brand-summary.ipynb        Property Scores + Risk Flags
 
 ## Environment Variables
 
-Set the following before running any notebook:
+For full notebook runs, set the following:
 ```bash
 export SNOWFLAKE_USER=your_user
 export SNOWFLAKE_PASSWORD=your_password
