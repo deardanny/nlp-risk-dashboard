@@ -1,11 +1,13 @@
 """Exercise the review batch cells with synthetic rows, without API/warehouse calls."""
 import ast
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 import io
 import json
 from pathlib import Path
+import sqlite3
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, call
 
 import pandas as pd
 
@@ -33,7 +35,55 @@ def run_batch(name, reviews):
     return calls, errors, namespace['output']
 
 
+def run_ratings(name, keywords):
+    notebook = json.loads((ROOT / name).read_text())
+    summary = Mock(return_value='Fictional summary')
+    score = Mock(return_value='[8, 7, 6, 5, 4]')
+    with closing(sqlite3.connect(':memory:')) as db, redirect_stdout(io.StringIO()):
+        keywords.to_sql('KEYWORDS_TABLE', db, index=False)
+        namespace = {'pd': pd, 'cur': db.cursor(), 'start': '2026-01-01', 'end': '2026-01-02',
+                     'TARGET_SUBBRANDS': ['DemoA', 'DemoB', 'Absent'],
+                     'make_summary': summary, 'make_score': score}
+        for cell in notebook['cells']:
+            source = ''.join(cell['source'])
+            if cell['cell_type'] != 'code' or not any(marker in source for marker in
+                    ('FROM KEYWORDS_TABLE', 'def make_score(', 'rating_records = []')):
+                continue
+            # Run the query, property definitions and rating loop without live models or uploads.
+            nodes = [node for node in ast.parse(source).body if isinstance(node, (ast.Assign, ast.For))]
+            exec(compile(ast.Module(body=nodes, type_ignores=[]), name, 'exec'), namespace)
+        return namespace['rating_output'], summary.call_args_list, score.call_args_list
+
+
 class ReviewBatchTests(unittest.TestCase):
+    def test_ratings_use_the_keywords_written_by_the_batch(self):
+        reviews = pd.DataFrame([['20260101', 'Demo', 'DemoA', 'Fictional review']],
+                               columns=['DATE', 'BRAND', 'SUBBRAND', 'REVIEW'])
+        for name in NOTEBOOKS:
+            _, _, keywords = run_batch(name, reviews)
+            reordered = keywords[keywords.columns[::-1]].assign(ID=[1, 2])
+            for table in (keywords, reordered):
+                with self.subTest(notebook=name, columns=list(table.columns)):
+                    ratings, summaries, scores = run_ratings(name, table)
+                    self.assertEqual(summaries, [call(['soft'], ['stiff'])])
+                    self.assertEqual(scores, summaries)
+                    self.assertEqual(ratings['SUBBRAND'].tolist(), ['DemoA'] * 5)
+                    self.assertEqual(ratings['RATING'].tolist(), [8, 7, 6, 5, 4])
+
+    def test_no_usable_keywords_means_no_ratings_or_model_calls(self):
+        columns = ['DATE', 'START_DT', 'END_DT', 'SUBBRAND', 'KEYWORD', 'SENTIMENT']
+        rows = [['2026-01-03', 'soft', 'satisfied'], ['2026-01-01', 'light', 'unknown'],
+                ['2026-01-01', None, 'satisfied'], ['2026-01-01', '   ', 'unsatisfied']]
+        for name in NOTEBOOKS:
+            for records in ([], rows):
+                with self.subTest(notebook=name, rows=len(records)):
+                    table = pd.DataFrame([[date, '2026-01-01', '2026-01-02', 'DemoA', word, sentiment]
+                                          for date, word, sentiment in records], columns=columns)
+                    ratings, summaries, scores = run_ratings(name, table)
+                    self.assertTrue(ratings.empty)
+                    self.assertIn('SUMMARY', ratings)
+                    self.assertEqual((summaries, scores), ([], []))
+
     def test_batches_use_the_loaded_review_column_and_keep_all_rows(self):
         reviews = pd.DataFrame({
             'DATE': ['20260101'] * 5 + ['20260102'],

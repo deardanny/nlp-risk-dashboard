@@ -50,7 +50,7 @@ python3.12 -m venv .venv
 
 The tests use fictional posts and reviews to check brand-context ordering, brand expansion, empty inputs, internal-review batch row preservation, competitor-review query result schemas, and keyword loading and rating assembly (including skipping brands without supported keywords) in the Korean and English notebook variants. They execute selected notebook functions or cells with mock database cursors, local SQLite keyword tables, and mocked keyword-extraction and scoring responses. No source datasets, API keys, Snowflake connection, OpenAI call, or Google Translate call are required.
 
-These focused checks cover the brand-classification and internal-review branches plus competitor review and risk-query input loading, keyword loading, and rating assembly. Running the full notebooks still requires their dependencies, authorized data, and the environment variables below.
+The internal-review tests pass the keyword batch output through SQLite and check that each sub-brand receives the correct keywords even when table columns move. Sub-brands with no nonblank satisfaction or dissatisfaction keywords in the selected period skip both summary and scoring calls. Running the full notebooks still requires their dependencies, authorized data, and the environment variables below.
 
 ## Tech Stack
 - Python, OpenAI GPT-4 API
