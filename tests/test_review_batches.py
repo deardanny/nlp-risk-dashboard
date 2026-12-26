@@ -15,6 +15,21 @@ ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = ['internal-review-analysis.ipynb', 'internal-review-analysis_en.ipynb.ipynb']
 
 
+def read_reviews(name, rows, *, risk):
+    notebook = json.loads((ROOT / name).read_text())
+    marker = 'RISK KEYWORD DETECTION' if risk else 'LOAD REVIEW DATA'
+    source = next(''.join(cell['source']) for cell in notebook['cells']
+                  if cell['cell_type'] == 'code' and marker in ''.join(cell['source']))
+    # Stop before keyword detection, translation and uploads.
+    loader = source.partition('def detect_risk(')[0]
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.execute('CREATE TABLE REVIEW_TABLE (DATE TEXT, BRAND TEXT, SUBBRAND TEXT, REVIEW TEXT, PROPERTY TEXT)')
+        db.executemany('INSERT INTO REVIEW_TABLE VALUES (?, ?, ?, ?, ?)', rows)
+        namespace = {'pd': pd, 'cur': db.cursor(), 'start': '20260101', 'end': '20260102'}
+        exec(compile(loader, name, 'exec'), namespace)
+        return namespace['risk_review' if risk else 'review']
+
+
 def run_batch(name, reviews):
     notebook = json.loads((ROOT / name).read_text())
     source = next(''.join(cell['source']) for cell in notebook['cells']
@@ -56,6 +71,18 @@ def run_ratings(name, keywords):
 
 
 class ReviewBatchTests(unittest.TestCase):
+    def test_review_and_risk_queries_preserve_schema_and_date_filter(self):
+        columns = ['DATE', 'BRAND', 'SUBBRAND', 'REVIEW']
+        inside = ('20260101', 'Demo', 'DemoA', 'Fictional review', 'Softness')
+        outside = ('20260103', 'Demo', 'DemoB', 'Later review', 'Fit')
+        for name in NOTEBOOKS:
+            for risk in (False, True):
+                for records in ([], [inside]):
+                    with self.subTest(notebook=name, risk=risk, matches=len(records)):
+                        reviews = read_reviews(name, records + [outside], risk=risk)
+                        expected = pd.DataFrame([row[:4] for row in records], columns=columns)
+                        pd.testing.assert_frame_equal(reviews, expected)
+
     def test_ratings_use_the_keywords_written_by_the_batch(self):
         reviews = pd.DataFrame([['20260101', 'Demo', 'DemoA', 'Fictional review']],
                                columns=['DATE', 'BRAND', 'SUBBRAND', 'REVIEW'])
